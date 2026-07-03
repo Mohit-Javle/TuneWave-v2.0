@@ -20,6 +20,16 @@ class AuthService extends ChangeNotifier {
 
   // Init — called on app start
   Future<void> init() async {
+    // Initialize Google Sign-In once at startup
+    try {
+      await GoogleSignIn.instance.initialize(
+        serverClientId: '160784769423-op7v6b31f6ut1c18s4pjmcple3bcv4ar.apps.googleusercontent.com',
+      ).timeout(const Duration(seconds: 5));
+      debugPrint("Google Sign-In initialized successfully.");
+    } catch (e) {
+      debugPrint("Google Sign-In initialization failed: $e");
+    }
+
     final firebaseUser = FirebaseAuth.instance.currentUser;
     if (firebaseUser != null && firebaseUser.email != null) {
       _currentUser = await _fetchUserProfile(firebaseUser.uid, firebaseUser.email!);
@@ -141,8 +151,7 @@ class AuthService extends ChangeNotifier {
   Future<UserModel?> signInWithGoogle() async {
     try {
       final GoogleSignIn googleSignIn = GoogleSignIn.instance;
-      await googleSignIn.initialize();
-      await googleSignIn.signOut(); // Force account selection dialog
+      await googleSignIn.signOut().catchError((_) => null); // Force account selection dialog
       final GoogleSignInAccount? googleUser = await googleSignIn.authenticate();
       if (googleUser == null) return null; // The user canceled the sign-in
 
