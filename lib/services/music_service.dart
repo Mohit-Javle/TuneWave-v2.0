@@ -14,6 +14,7 @@ import 'dart:async';
 
 import 'api_service.dart';
 import 'audio_handler.dart';
+import 'wrapped_service.dart';
 export '../models/song_model.dart';
 
 class MusicService with ChangeNotifier, WidgetsBindingObserver {
@@ -64,7 +65,10 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
 
   List<SongModel> _originalPlaylist = [];
   Timer? _positionSaveTimer;
+  StreamSubscription? _authSubscription;
+  String? _loadedUidScope;
   bool _isAutoplayTriggering = false;
+  bool _suppressHistoryTracking = false;
 
 
   MusicService(this._audioHandler, this._downloadService, this._apiService); // Inject services
@@ -111,7 +115,9 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
       currentDurationNotifier.value = playbackState.position;
       
       if (playbackState.playing && !wasPlaying) {
-        _startListeningTimeTracking();
+        if (!_suppressHistoryTracking) {
+          _startListeningTimeTracking();
+        }
       } else if (!playbackState.playing && wasPlaying) {
         _stopListeningTimeTracking();
       }
@@ -119,7 +125,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
       if (playbackState.processingState == AudioProcessingState.completed) {
          // In just_audio, completed means the ENTIRE sequence is done.
          // This is the perfect time to trigger autoplay.
-         if (!_isAutoplayTriggering) {
+         if (!_isAutoplayTriggering && !_suppressHistoryTracking) {
             _handleQueueEnd();
          }
       }
@@ -142,28 +148,46 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
               imageUrl: mediaItem.artUri?.toString() ?? '',
               downloadUrl: mediaItem.extras?['url'] ?? '',
               hasLyrics: false, // Default
+              duration: mediaItem.extras?['duration']?.toString(),
+              genre: mediaItem.extras?['genre']?.toString(),
+              language: mediaItem.extras?['language']?.toString(),
             ),
         );
         
         if (currentSongNotifier.value?.id != song.id) {
+           if (!_suppressHistoryTracking) {
+             _flushListeningDelta(forSong: currentSongNotifier.value);
+             addToHistory(song);
+           }
            debugPrint("🎵 MusicService: Setting currentSongNotifier to ${song.name}");
            currentSongNotifier.value = song;
-           addToHistory(song);
            _updateAccentColor(song.imageUrl);
         }
         totalDurationNotifier.value = mediaItem.duration ?? Duration.zero;
       }
     });
 
+    _loadedUidScope = _currentUidScope();
     _loadHistory();
     _loadStats();
+
+    // Reload isolated per-user stats/history whenever account switches
+    _authSubscription = AuthService.instance.userStream.listen((user) {
+      final newScope = (user?.uid != null && user!.uid.isNotEmpty)
+          ? user.uid
+          : 'guest';
+      if (newScope != _loadedUidScope) {
+        _handleUserScopeChanged(newScope);
+      }
+    });
     
     // Lifecycle Monitoring
     WidgetsBinding.instance.addObserver(this);
     
     // Periodically save position while playing
     _positionSaveTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (isPlayingNotifier.value) {
+      if (isPlayingNotifier.value && !_suppressHistoryTracking) {
+        _flushListeningDelta(forSong: currentSongNotifier.value, minSeconds: 30);
         _saveStats();
       }
     });
@@ -349,33 +373,100 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
 
   DateTime? _lastPlayStartTime;
 
+  String _currentUidScope() {
+    final uid = AuthService.instance.currentUser?.uid;
+    return (uid != null && uid.isNotEmpty) ? uid : 'guest';
+  }
+
+  Future<void> _handleUserScopeChanged(String newScope) async {
+    _loadedUidScope = newScope;
+    _lastPlayStartTime = null;
+    _playCounts = {};
+    _totalListeningTime = Duration.zero;
+    _songMetadataCache = {};
+    _listeningHistory = [];
+    _recentContexts = [];
+    notifyListeners();
+    await _loadStats(recoverSession: false);
+    await _loadHistory();
+  }
+
   void _startListeningTimeTracking() {
+    if (_suppressHistoryTracking) return;
     _lastPlayStartTime ??= DateTime.now();
+  }
+
+  void _flushListeningDelta({SongModel? forSong, int minSeconds = 1}) {
+    if (_suppressHistoryTracking || _lastPlayStartTime == null) return;
+    final now = DateTime.now();
+    final sessionTime = now.difference(_lastPlayStartTime!);
+    if (sessionTime.inSeconds < minSeconds) return;
+
+    _totalListeningTime += sessionTime;
+    _lastPlayStartTime = isPlayingNotifier.value ? now : null;
+    WrappedService.instance.recordListeningSeconds(
+      forSong ?? currentSongNotifier.value,
+      sessionTime.inSeconds,
+    );
   }
 
   void _stopListeningTimeTracking() {
     if (_lastPlayStartTime != null) {
+      if (_suppressHistoryTracking) {
+        _lastPlayStartTime = null;
+        return;
+      }
       final sessionTime = DateTime.now().difference(_lastPlayStartTime!);
       _totalListeningTime += sessionTime;
       _lastPlayStartTime = null;
+      if (sessionTime.inSeconds > 0) {
+        WrappedService.instance.recordListeningSeconds(
+          currentSongNotifier.value,
+          sessionTime.inSeconds,
+        );
+      }
       _saveStats();
       notifyListeners();
     }
   }
 
-  Future<void> _loadStats() async {
+  Future<void> _loadStats({bool recoverSession = true}) async {
     final prefs = await SharedPreferences.getInstance();
-    final countsJson = prefs.getString('play_counts') ?? '{}';
+    final scope = _currentUidScope();
+    _loadedUidScope = scope;
+
+    // Migrate legacy un-scoped stats once to the first signed-in owner so another user never inherits them.
+    if (scope != 'guest' &&
+        !prefs.containsKey('play_counts_$scope') &&
+        prefs.containsKey('play_counts')) {
+      final legacyOwner = prefs.getString('legacy_stats_owner_uid');
+      if (legacyOwner == null || legacyOwner == scope) {
+        await prefs.setString('legacy_stats_owner_uid', scope);
+        await prefs.setString('play_counts_$scope', prefs.getString('play_counts') ?? '{}');
+        await prefs.setInt('total_listening_seconds_$scope', prefs.getInt('total_listening_seconds') ?? 0);
+        await prefs.setString('song_metadata_cache_$scope', prefs.getString('song_metadata_cache') ?? '{}');
+        final legacyHist = prefs.getStringList('listening_history');
+        if (legacyHist != null) {
+          await prefs.setStringList('listening_history_$scope', legacyHist);
+        }
+        final legacyCtx = prefs.getString('recent_contexts');
+        if (legacyCtx != null) {
+          await prefs.setString('recent_contexts_$scope', legacyCtx);
+        }
+      }
+    }
+
+    final countsJson = prefs.getString('play_counts_$scope') ?? '{}';
     _playCounts = Map<String, int>.from(json.decode(countsJson));
-    final totalSeconds = prefs.getInt('total_listening_seconds') ?? 0;
+    final totalSeconds = prefs.getInt('total_listening_seconds_$scope') ?? 0;
     _totalListeningTime = Duration(seconds: totalSeconds);
     
-    final cacheJson = prefs.getString('song_metadata_cache') ?? '{}';
+    final cacheJson = prefs.getString('song_metadata_cache_$scope') ?? '{}';
     _songMetadataCache = Map<String, Map<String, dynamic>>.from(
       json.decode(cacheJson).map((key, value) => MapEntry(key, Map<String, dynamic>.from(value)))
     );
 
-    final contextsJson = prefs.getString('recent_contexts');
+    final contextsJson = prefs.getString('recent_contexts_$scope');
     if (contextsJson != null) {
       try {
         final List<dynamic> decoded = json.decode(contextsJson);
@@ -383,12 +474,16 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
       } catch (e) {
         debugPrint('Error loading recent contexts: $e');
       }
+    } else {
+      _recentContexts = [];
     }
     
     notifyListeners();
     
     // Recover session last to ensure notifiers are ready
-    await _recoverSession(prefs);
+    if (recoverSession) {
+      await _recoverSession(prefs);
+    }
   }
 
   void logPlayContext(String id, String type, String title, String imageUrl, List<SongModel> songs) {
@@ -410,15 +505,16 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
 
   Future<void> _saveStats() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('play_counts', json.encode(_playCounts));
-    await prefs.setInt('total_listening_seconds', _totalListeningTime.inSeconds);
-    await prefs.setString('song_metadata_cache', json.encode(_songMetadataCache));
+    final scope = _currentUidScope();
+    await prefs.setString('play_counts_$scope', json.encode(_playCounts));
+    await prefs.setInt('total_listening_seconds_$scope', _totalListeningTime.inSeconds);
+    await prefs.setString('song_metadata_cache_$scope', json.encode(_songMetadataCache));
     
     // Save history locally so it persists across hot restarts and app launches
     final historyJsonList = _listeningHistory.map((s) => json.encode(s.toJson())).toList();
-    await prefs.setStringList('listening_history', historyJsonList);
+    await prefs.setStringList('listening_history_$scope', historyJsonList);
     
-    await prefs.setString('recent_contexts', json.encode(_recentContexts));
+    await prefs.setString('recent_contexts_$scope', json.encode(_recentContexts));
 
     // Save playback session
     if (_playlist.isNotEmpty) {
@@ -475,7 +571,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
         debugPrint('Error loading history from Firestore, falling back to SharedPreferences: $e');
         // Fallback to SharedPreferences
         final prefs = await SharedPreferences.getInstance();
-        final historyJson = prefs.getStringList('listening_history') ?? [];
+        final historyJson = prefs.getStringList('listening_history_$uid') ?? [];
         _listeningHistory = historyJson
             .map((e) => SongModel.fromJson(json.decode(e)))
             .toList();
@@ -483,7 +579,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
     } else {
       // No user logged in, try SharedPreferences as fallback
       final prefs = await SharedPreferences.getInstance();
-      final historyJson = prefs.getStringList('listening_history') ?? [];
+      final historyJson = prefs.getStringList('listening_history_guest') ?? [];
       _listeningHistory = historyJson
           .map((e) => SongModel.fromJson(json.decode(e)))
           .toList();
@@ -491,7 +587,26 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Plays a preview track inside TuneWave Wrapped without altering listening history,
+  /// play counts, or Wrapped analytics.
+  void playWrappedPreview(SongModel song) {
+    _flushListeningDelta(forSong: currentSongNotifier.value);
+    _lastPlayStartTime = null;
+    _suppressHistoryTracking = true;
+    loadPlaylist([song], 0);
+  }
+
+  /// Ends a Wrapped preview session and restores normal play tracking.
+  Future<void> endWrappedPreviewSession({bool pausePlayback = false}) async {
+    if (pausePlayback && isPlayingNotifier.value) {
+      await _audioHandler.pause();
+    }
+    _lastPlayStartTime = null;
+    _suppressHistoryTracking = false;
+  }
+
   Future<void> addToHistory(SongModel song) async {
+    if (_suppressHistoryTracking) return;
     _listeningHistory.removeWhere((s) => s.id == song.id);
     
     final historyEntry = SongModel(
@@ -504,6 +619,9 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
       imageUrl: song.imageUrl,
       downloadUrl: song.downloadUrl,
       hasLyrics: song.hasLyrics,
+      duration: song.duration,
+      genre: song.genre,
+      language: song.language,
       playedAt: DateTime.now(),
     );
 
@@ -517,7 +635,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
     _playCounts[song.id] = (_playCounts[song.id] ?? 0) + 1;
     
     // Cache metadata
-    _songMetadataCache[song.id] = song.toJson();
+    _songMetadataCache[song.id] = historyEntry.toJson();
     
     _saveStats();
     
@@ -537,6 +655,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
         })
         .catchError((e) => debugPrint('History write failed: $e'));
     }
+    WrappedService.instance.recordSongPlay(historyEntry);
   }
 
   void loadPlaylist(List<SongModel> songs, int startIndex) {
@@ -684,6 +803,7 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
     // unless we want to stop background audio when UI closes (which we don't).
     WidgetsBinding.instance.removeObserver(this);
     _positionSaveTimer?.cancel();
+    _authSubscription?.cancel();
     super.dispose();
   }
 
@@ -722,6 +842,9 @@ class MusicService with ChangeNotifier, WidgetsBindingObserver {
         'url': url,
         'artistId': song.artistId,
         'albumId': song.albumId,
+        'duration': song.duration,
+        'genre': song.genre,
+        'language': song.language,
       },
     );
   }

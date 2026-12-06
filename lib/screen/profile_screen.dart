@@ -15,6 +15,7 @@ import 'package:clone_mp/services/ui_state_service.dart';
 import 'package:clone_mp/route_names.dart';
 import 'package:clone_mp/screen/listening_history_screen.dart';
 import 'package:clone_mp/screen/music_dna_screen.dart';
+import 'package:clone_mp/services/wrapped_service.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
@@ -446,6 +447,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       );
                     },
                   ),
+                  if (WrappedService.isWrappedSeasonAvailable())
+                    ListTile(
+                      leading: Container(
+                        width: 28,
+                        height: 28,
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(7),
+                          color: const Color(0xFF151518),
+                          border: Border.all(
+                            color: primaryOrange.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Image.asset(
+                          'assets/images/logo.png',
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.equalizer_rounded,
+                            color: primaryOrange,
+                            size: 16,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        'TuneWave ${DateTime.now().year} Wrapped',
+                        style: TextStyle(
+                          color: textDark,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Your year in music',
+                        style: TextStyle(color: textLight, fontSize: 12),
+                      ),
+                      trailing: Icon(
+                        Icons.arrow_forward_ios,
+                        size: 16,
+                        color: textLight,
+                      ),
+                      onTap: () {
+                        Navigator.pushNamed(context, AppRoutes.wrapped);
+                      },
+                    ),
                   ListTile(
                     leading: Icon(
                       Icons.download_for_offline_outlined,

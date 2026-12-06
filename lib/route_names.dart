@@ -19,4 +19,5 @@ class AppRoutes {
   static const String player = '/player';
   static const String personalization = '/personalization';
   static const String playlist = '/playlist';
+  static const String wrapped = '/wrapped';
 }

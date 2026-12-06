@@ -44,6 +44,7 @@ import 'package:clone_mp/services/api_service.dart';
 import 'package:flutter/services.dart';
 import 'package:clone_mp/widgets/music_toast.dart';
 import 'package:clone_mp/screens/personalization/personalization_screen.dart';
+import 'package:clone_mp/screen/wrapped/wrapped_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -225,12 +226,13 @@ class MyApp extends StatelessWidget {
               valueListenable: appRouteObserver.currentRouteNotifier,
               builder: (context, currentRoute, _) {
                 // Determine if we should show the global mini player wrapper.
-                // We hide it on splash, root (/), login, and personalization screens.
+                // We hide it on splash, root (/), login, personalization, and wrapped screens.
                 final isStartupRoute = currentRoute == null || 
                                       currentRoute == AppRoutes.splash || 
                                       currentRoute == AppRoutes.root ||
                                       currentRoute == AppRoutes.login ||
-                                      currentRoute == AppRoutes.personalization;
+                                      currentRoute == AppRoutes.personalization ||
+                                      currentRoute == AppRoutes.wrapped;
 
                 if (isStartupRoute) {
                   return child ?? const SizedBox.shrink();
@@ -259,6 +261,7 @@ class MyApp extends StatelessWidget {
             AppRoutes.recentlyPlayed: (context) => const RecentlyPlayedScreen(),
             AppRoutes.downloads: (context) => const DownloadsPage(),
             AppRoutes.personalization: (context) => const PersonalizationScreen(),
+            AppRoutes.wrapped: (context) => const WrappedScreen(),
             AppRoutes.artist: (context) => ArtistDetailScreen(
               artist:
                   ModalRoute.of(context)!.settings.arguments

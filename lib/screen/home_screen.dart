@@ -14,6 +14,7 @@ import 'package:clone_mp/services/personalization_service.dart';
 import 'package:clone_mp/services/follow_service.dart';
 import 'package:clone_mp/services/music_service.dart';
 import 'package:clone_mp/services/playlist_service.dart';
+import 'package:clone_mp/services/wrapped_service.dart';
 import 'package:clone_mp/widgets/avatar_image_provider.dart';
 import 'package:clone_mp/widgets/music_toast.dart';
 import 'package:clone_mp/models/album_model.dart';
@@ -501,6 +502,97 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
 
               _buildTopGrid(context),
+              if (WrappedService.isWrappedSeasonAvailable())
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: GestureDetector(
+                      onTap: () => Navigator.pushNamed(context, AppRoutes.wrapped),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.07),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(8),
+                                color: const Color(0xFF151518),
+                                border: Border.all(
+                                  color: const Color(0xFFFF6600).withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Image.asset(
+                                'assets/images/logo.png',
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.equalizer_rounded,
+                                  color: Color(0xFFFF6600),
+                                  size: 22,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${DateTime.now().year} WRAPPED',
+                                    style: const TextStyle(
+                                      color: Color(0xFFFF6600),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.1,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Your Year in Music',
+                                    style: TextStyle(
+                                      color: theme.colorScheme.onSurface,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF6600).withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: const Text(
+                                'View',
+                                style: TextStyle(
+                                  color: Color(0xFFFF6600),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ..._buildDynamicShelves(context, theme),
 
               const SliverToBoxAdapter(child: SizedBox(height: 100)),

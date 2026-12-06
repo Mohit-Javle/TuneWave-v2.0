@@ -1,5 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:file_picker/file_picker.dart';
 import '../services/spotify_import_service.dart';
 
 class SpotifyImportSheet extends StatefulWidget {
@@ -11,6 +14,8 @@ class SpotifyImportSheet extends StatefulWidget {
 
 class _SpotifyImportSheetState extends State<SpotifyImportSheet> {
   final TextEditingController _linkController = TextEditingController();
+  final TextEditingController _csvController = TextEditingController();
+  int _selectedTab = 0; // 0 = Link, 1 = CSV File / Text
 
   @override
   void initState() {
@@ -25,7 +30,52 @@ class _SpotifyImportSheetState extends State<SpotifyImportSheet> {
   @override
   void dispose() {
     _linkController.dispose();
+    _csvController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickCsvFile(SpotifyImportService service) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv', 'txt'],
+      );
+      if (result != null && result.files.isNotEmpty) {
+        final file = result.files.first;
+        String? content;
+        if (file.bytes != null) {
+          try {
+            content = utf8.decode(file.bytes!);
+          } catch (_) {
+            content = latin1.decode(file.bytes!);
+          }
+        } else if (file.path != null) {
+          final f = File(file.path!);
+          try {
+            content = await f.readAsString();
+          } catch (_) {
+            final bytes = await f.readAsBytes();
+            content = latin1.decode(bytes);
+          }
+        }
+        if (content != null && content.isNotEmpty) {
+          final name = file.name.replaceAll('.csv', '').replaceAll('_', ' ');
+          service.startImportFromCsv(content, playlistName: name);
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text("Selected CSV file is empty")),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error picking CSV file: $e")),
+        );
+      }
+    }
   }
 
   @override
@@ -84,73 +134,210 @@ class _SpotifyImportSheetState extends State<SpotifyImportSheet> {
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         Row(
           children: [
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFF1DB954).withValues(alpha: 0.1),
+                color: const Color(0xFF1DB954).withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.playlist_add_rounded, color: Color(0xFF1DB954), size: 32),
+              child: const Icon(Icons.playlist_add_rounded, color: Color(0xFF1DB954), size: 30),
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 14),
             Text(
-              "Import from Spotify",
+              "Import Playlist",
               style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
             ),
           ],
         ),
-        const SizedBox(height: 24),
-        TextField(
-          controller: _linkController,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: "Paste Spotify playlist link...",
-            prefixIcon: const Icon(Icons.link_rounded),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: Color(0xFF1DB954), width: 2),
-            ),
+        const SizedBox(height: 20),
+        
+        // Custom Segmented Control
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _selectedTab = 0),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _selectedTab == 0 ? const Color(0xFF1DB954) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.link_rounded, size: 18, color: _selectedTab == 0 ? Colors.white : theme.colorScheme.onSurface),
+                        const SizedBox(width: 6),
+                        Text(
+                          "Spotify Link",
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: _selectedTab == 0 ? Colors.white : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _selectedTab = 1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _selectedTab == 1 ? const Color(0xFF1DB954) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.insert_drive_file_rounded, size: 18, color: _selectedTab == 1 ? Colors.white : theme.colorScheme.onSurface),
+                        const SizedBox(width: 6),
+                        Text(
+                          "CSV File",
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: _selectedTab == 1 ? Colors.white : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+        const SizedBox(height: 20),
+        
+        if (_selectedTab == 0) ...[
+          TextField(
+            controller: _linkController,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: "Paste Spotify playlist link...",
+              prefixIcon: const Icon(Icons.link_rounded),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: const BorderSide(color: Color(0xFF1DB954), width: 2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            "Supports open.spotify.com and spotify.link URLs (Smart Scraper included)",
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () {
+                final url = _linkController.text.trim();
+                if (url.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Please paste a Spotify playlist link")),
+                  );
+                  return;
+                }
+                service.startImport(url);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1DB954),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                elevation: 0,
+              ),
+              child: const Text(
+                "Import via Link",
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
+          ),
+        ] else ...[
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _pickCsvFile(service),
+              icon: const Icon(Icons.upload_file_rounded, color: Color(0xFF1DB954)),
+              label: const Text("Select .csv File (Unlimited Songs)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF1DB954),
+                side: const BorderSide(color: Color(0xFF1DB954), width: 1.5),
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: Divider(color: theme.colorScheme.onSurface.withValues(alpha: 0.15))),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text("OR PASTE CSV TEXT", style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withValues(alpha: 0.5), fontWeight: FontWeight.bold)),
+              ),
+              Expanded(child: Divider(color: theme.colorScheme.onSurface.withValues(alpha: 0.15))),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _csvController,
+            maxLines: 4,
+            decoration: InputDecoration(
+              hintText: "Track Name, Artist Name\nSong 1, Artist 1\nSong 2, Artist 2...",
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: const BorderSide(color: Color(0xFF1DB954), width: 2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () {
+                final text = _csvController.text.trim();
+                if (text.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Please select a .csv file or paste CSV text")),
+                  );
+                  return;
+                }
+                service.startImportFromCsv(text, playlistName: 'Pasted CSV Playlist');
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1DB954),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                elevation: 0,
+              ),
+              child: const Text(
+                "Import CSV Text",
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
-        const Text(
-          "Supports open.spotify.com and spotify.link URLs",
-          style: TextStyle(fontSize: 12, color: Colors.grey),
-        ),
-        const SizedBox(height: 24),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            onPressed: () {
-              final url = _linkController.text.trim();
-              if (url.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Please paste a Spotify playlist link")),
-                );
-                return;
-              }
-              service.startImport(url);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1DB954),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 0,
-            ),
-            child: const Text(
-              "Import from Spotify",
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
       ],
     );
   }
